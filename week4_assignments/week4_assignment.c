@@ -2,215 +2,317 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-#include<errno.h>
+#include <errno.h>
 #include <limits.h>
 #include <string.h>
 #include <ctype.h>
-void generateMatrix(int matrixSize, int (*matrix)[matrixSize])
+#include <stdbool.h>
+
+#define MIN_MATRIX_SIZE 2
+#define MAX_MATRIX_SIZE 10
+#define MAX_INTENSITY 255
+#define INPUT_BUFFER_SIZE 128
+
+static void freeMatrix(int ***matrix, int matrixSize)
 {
+    if (matrix == NULL)
+    {
+        return;
+    }
+
     for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
     {
-        int *currentRow = *(matrix + rowIndex);
+        int **row = *(matrix + rowIndex);
+
+        if (row != NULL)
+        {
+            for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
+            {
+                free(*(row + columnIndex));
+            }
+
+            free(row);
+        }
+    }
+
+    free(matrix);
+}
+
+static int ***allocateMatrix(int matrixSize)
+{
+    int ***matrix = malloc(matrixSize * sizeof(int **));
+
+    if (matrix == NULL)
+    {
+        return NULL;
+    }
+
+    for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
+    {
+        *(matrix + rowIndex) = NULL;
+    }
+
+    for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
+    {
+        *(matrix + rowIndex) = malloc(matrixSize * sizeof(int *));
+
+        if (*(matrix + rowIndex) == NULL)
+        {
+            freeMatrix(matrix, matrixSize);
+            return NULL;
+        }
+
+        int **row = *(matrix + rowIndex);
 
         for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
         {
-            *(currentRow + columnIndex) = rand() % 256;
+            *(row + columnIndex) = NULL;
+        }
+
+        for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
+        {
+            *(row + columnIndex) = malloc(sizeof(int));
+
+            if (*(row + columnIndex) == NULL)
+            {
+                freeMatrix(matrix, matrixSize);
+                return NULL;
+            }
+        }
+    }
+
+    return matrix;
+}
+
+static void generateMatrix(int matrixSize, int ***matrix)
+{
+    for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
+    {
+        int **row = *(matrix + rowIndex);
+
+        for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
+        {
+            int *cell = *(row + columnIndex);
+
+            *cell = rand() % (MAX_INTENSITY + 1);
         }
     }
 }
 
-void displayMatrix(int matrixSize, int (*matrix)[matrixSize])
+static void displayMatrix(int matrixSize, int ***matrix)
 {
     for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
     {
-        int *currentRow = *(matrix + rowIndex);
+        int **row = *(matrix + rowIndex);
 
         for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
         {
-            printf("%3d ", *(currentRow + columnIndex));
+            int *cell = *(row + columnIndex);
+
+            printf("%3d ", *cell);
         }
 
         printf("\n");
     }
 }
 
-void rotateMatrix(int matrixSize, int (*matrix)[matrixSize])
+static void rotateMatrix(int matrixSize, int ***matrix)
 {
     for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
     {
-        int *currentRow1 = *(matrix + rowIndex);
+        int **row = *(matrix + rowIndex);
 
-        for (int columnIndex = rowIndex + 1; columnIndex < matrixSize; columnIndex++)
+        for (int columnIndex = rowIndex + 1;
+             columnIndex < matrixSize;
+             columnIndex++)
         {
-            int *currentRow2 = *(matrix + columnIndex);
+            int **otherRow = *(matrix + columnIndex);
 
-            int *firstElement = currentRow1 + columnIndex;
-            int *secondElement = currentRow2 + rowIndex;
+            int **firstCell = row + columnIndex;
+            int **secondCell = otherRow + rowIndex;
 
-            int temporaryValue = *firstElement;
-            *firstElement = *secondElement;
-            *secondElement = temporaryValue;
+            int *temporaryCell = *firstCell;
+            *firstCell = *secondCell;
+            *secondCell = temporaryCell;
         }
     }
 
     for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
     {
-        int *currentRow = *(matrix + rowIndex);
-        int *leftElement = currentRow;
-        int *rightElement = currentRow + matrixSize - 1;
+        int **row = *(matrix + rowIndex);
 
-        while (leftElement < rightElement)
+        int **leftCell = row;
+        int **rightCell = row + matrixSize - 1;
+
+        while (leftCell < rightCell)
         {
-            int temporaryValue = *leftElement;
-            *leftElement = *rightElement;
-            *rightElement = temporaryValue;
+            int *temporaryCell = *leftCell;
+            *leftCell = *rightCell;
+            *rightCell = temporaryCell;
 
-            leftElement++;
-            rightElement--;
+            leftCell++;
+            rightCell--;
         }
     }
 }
 
-void smoothMatrix(int matrixSize, int (*matrix)[matrixSize])
+static void loadRow(int matrixSize, int ***matrix,
+                    int rowIndex, int *buffer)
+{
+    int **sourceRow = *(matrix + rowIndex);
+
+    for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
+    {
+        int *cell = *(sourceRow + columnIndex);
+
+        *(buffer + columnIndex) = *cell;
+    }
+}
+
+static int calculateNeighborSum(int matrixSize, int ***matrix,
+                                int rowIndex, int columnIndex,
+                                int *previousRow, int *currentRow,
+                                int *neighborCount)
+{
+    int neighborSum = 0;
+
+    for (int rowOffset = -1; rowOffset <= 1; rowOffset++)
+    {
+        int neighborRow = rowIndex + rowOffset;
+
+        if (neighborRow < 0 || neighborRow >= matrixSize)
+        {
+            continue;
+        }
+
+        for (int columnOffset = -1; columnOffset <= 1; columnOffset++)
+        {
+            int neighborColumn = columnIndex + columnOffset;
+
+            if (neighborColumn < 0 || neighborColumn >= matrixSize)
+            {
+                continue;
+            }
+
+            int neighborValue;
+
+            if (neighborRow == rowIndex - 1)
+            {
+                neighborValue = *(previousRow + neighborColumn);
+            }
+            else if (neighborRow == rowIndex)
+            {
+                neighborValue = *(currentRow + neighborColumn);
+            }
+            else
+            {
+                int **nextRow = *(matrix + neighborRow);
+                int *cell = *(nextRow + neighborColumn);
+
+                neighborValue = *cell;
+            }
+
+            neighborSum += neighborValue;
+            (*neighborCount)++;
+        }
+    }
+
+    return neighborSum;
+}
+
+static bool smoothMatrix(int matrixSize, int ***matrix)
 {
     int *previousRow = malloc(matrixSize * sizeof(int));
     int *currentRow = malloc(matrixSize * sizeof(int));
-    int *nextRow = malloc(matrixSize * sizeof(int));
 
-    if (previousRow == NULL || currentRow == NULL || nextRow == NULL)
+    if (previousRow == NULL || currentRow == NULL)
     {
-        printf("Memory allocation failed!\n");
-
         free(previousRow);
         free(currentRow);
-        free(nextRow);
 
-        return;
+        return false;
     }
 
-    int *firstRow = *matrix;
-
-    for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
-    {
-        *(currentRow + columnIndex) = *(firstRow + columnIndex);
-    }
-
-    int *secondRow = *(matrix + 1);
-
-    for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
-    {
-        *(nextRow + columnIndex) = *(secondRow + columnIndex);
-    }
+    loadRow(matrixSize, matrix, 0, currentRow);
 
     for (int rowIndex = 0; rowIndex < matrixSize; rowIndex++)
     {
-        int *outputRow = *(matrix + rowIndex);
+        int **outputRow = *(matrix + rowIndex);
 
         for (int columnIndex = 0; columnIndex < matrixSize; columnIndex++)
         {
-            int neighborSum = 0;
             int neighborCount = 0;
 
-            for (int rowOffset = -1; rowOffset <= 1; rowOffset++)
-            {
-                int neighborRow = rowIndex + rowOffset;
+            int neighborSum = calculateNeighborSum(
+                matrixSize,
+                matrix,
+                rowIndex,
+                columnIndex,
+                previousRow,
+                currentRow,
+                &neighborCount
+            );
 
-                if (neighborRow < 0 || neighborRow >= matrixSize)
-                {
-                    continue;
-                }
+            int *outputCell = *(outputRow + columnIndex);
 
-                for (int columnOffset = -1; columnOffset <= 1; columnOffset++)
-                {
-                    int neighborColumn = columnIndex + columnOffset;
-
-                    if (neighborColumn < 0 || neighborColumn >= matrixSize)
-                    {
-                        continue;
-                    }
-
-                    int neighborValue;
-
-                    if (neighborRow == rowIndex - 1)
-                    {
-                        neighborValue = *(previousRow + neighborColumn);
-                    }
-                    else if (neighborRow == rowIndex)
-                    {
-                        neighborValue = *(currentRow + neighborColumn);
-                    }
-                    else
-                    {
-                        neighborValue = *(nextRow + neighborColumn);
-                    }
-
-                    neighborSum += neighborValue;
-                    neighborCount++;
-                }
-            }
-
-            *(outputRow + columnIndex) = neighborSum / neighborCount;
+            *outputCell = neighborSum / neighborCount;
         }
 
-        int *temporaryRow = previousRow;
-        previousRow = currentRow;
-        currentRow = nextRow;
-        nextRow = temporaryRow;
-
-        if (rowIndex + 2 < matrixSize)
+        if (rowIndex + 1 < matrixSize)
         {
-            int *sourceRow = *(matrix + rowIndex + 2);
+            int *temporaryRow = previousRow;
+            previousRow = currentRow;
+            currentRow = temporaryRow;
 
-            for (int j = 0; j < matrixSize; j++)
-            {
-                *(nextRow + j) = *(sourceRow + j);
-            }
+            loadRow(matrixSize, matrix, rowIndex + 1, currentRow);
         }
     }
 
     free(previousRow);
     free(currentRow);
-    free(nextRow);
+
+    return true;
 }
-int readInteger(const char *prompt, int *value)
+
+static bool readMatrixSize(int *matrixSize)
 {
-    char line[128];
+    char line[INPUT_BUFFER_SIZE];
     char *endptr;
     long number;
 
     while (1)
     {
-        printf("%s", prompt);
+        printf("Enter matrix size (%d-%d): ",
+               MIN_MATRIX_SIZE, MAX_MATRIX_SIZE);
 
         if (fgets(line, sizeof(line), stdin) == NULL)
         {
-            return 0;  
+            return false;
         }
 
-        int tooLong = 0;
-        char *newline = NULL;
+        char *newline = strchr(line, '\n');
 
-        for (int lineIndex = 0; line[lineIndex] != '\0'; lineIndex++)
+        if (newline != NULL)
         {
-            if (line[lineIndex] == '\n')
-            {
-                newline = &line[lineIndex];
-                break;
-            }
+            *newline = '\0';
         }
-
-        if (newline == NULL && !feof(stdin))
+        else
         {
-            int ch;
+            /*
+             * Check whether the input continues beyond the buffer.
+             * Discard the remaining characters only when the line
+             * is too long.
+             */
+            int ch = getchar();
 
-            while ((ch = getchar()) != '\n' && ch != EOF)
+            if (ch != '\n' && ch != EOF)
             {
-                tooLong = 1;
-            }
+                while (ch != '\n' && ch != EOF)
+                {
+                    ch = getchar();
+                }
 
-            if (tooLong || ch == '\n')
-            {
-                printf("Input line is too long!\n");
+                printf("Input line is too long! Try again.\n");
                 continue;
             }
         }
@@ -242,23 +344,36 @@ int readInteger(const char *prompt, int *value)
             continue;
         }
 
-        *value = (int)number;
-        return 1;
+        if (number < MIN_MATRIX_SIZE || number > MAX_MATRIX_SIZE)
+        {
+            printf("Invalid matrix size! Enter a value between %d and %d.\n",
+                   MIN_MATRIX_SIZE, MAX_MATRIX_SIZE);
+            continue;
+        }
+
+        *matrixSize = (int)number;
+
+        return true;
     }
 }
-int main()
+
+int main(void)
 {
-    int matrixSize=0;
+    int matrixSize = 0;
 
-    readInteger("Enter matrix size (2-10): ",&matrixSize);
-
-    if (matrixSize < 2 || matrixSize > 10)
+    if (!readMatrixSize(&matrixSize))
     {
-        printf("Invalid matrix size!\n");
+        printf("\nInput ended before matrix size was entered.\n");
         return 1;
     }
 
-    int matrix[matrixSize][matrixSize];
+    int ***matrix = allocateMatrix(matrixSize);
+
+    if (matrix == NULL)
+    {
+        printf("Memory allocation for matrix failed!\n");
+        return 1;
+    }
 
     srand((unsigned int)time(NULL));
 
@@ -272,10 +387,19 @@ int main()
     printf("\nMatrix after 90-degree Clockwise Rotation:\n");
     displayMatrix(matrixSize, matrix);
 
-    smoothMatrix(matrixSize, matrix);
+    if (!smoothMatrix(matrixSize, matrix))
+    {
+        printf("Memory allocation for smoothing buffers failed!\n");
+
+        freeMatrix(matrix, matrixSize);
+
+        return 1;
+    }
 
     printf("\nMatrix after Applying 3x3 Smoothing Filter:\n");
     displayMatrix(matrixSize, matrix);
+
+    freeMatrix(matrix, matrixSize);
 
     return 0;
 }
